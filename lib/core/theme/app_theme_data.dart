@@ -365,7 +365,7 @@ class ThemePreviewCard extends StatelessWidget {
           duration: reduceAnimations
               ? Duration.zero
               : const Duration(milliseconds: 180),
-          width: 164,
+          width: 164 * previewScale,
           height: 176 * previewScale,
           decoration: BoxDecoration(
             color: themeData.background,
