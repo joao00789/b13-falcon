@@ -130,6 +130,58 @@ class AppThemeData {
       ),
       particleStyle: ThemeParticleStyle.stars,
     ),
+    AppThemeData(
+      id: 'aurora',
+      name: 'Aurora',
+      accent: Color(0xFF6677F5),
+      secondary: Color(0xFF72E5D2),
+      background: Color(0xFF09111D),
+      surface: Color(0xFF17253A),
+      particleColors: [Color(0xFF72E5D2), Color(0xFF9A9DFF), Color(0xFF6677F5)],
+      buttonGradient: LinearGradient(
+        colors: [Color(0xFF72E5D2), Color(0xFF6677F5)],
+      ),
+      particleStyle: ThemeParticleStyle.bubbles,
+    ),
+    AppThemeData(
+      id: 'cyber',
+      name: 'Cyber',
+      accent: Color(0xFFE34FEA),
+      secondary: Color(0xFF55E9DC),
+      background: Color(0xFF110817),
+      surface: Color(0xFF27132D),
+      particleColors: [Color(0xFFE34FEA), Color(0xFF55E9DC), Color(0xFF9A58FF)],
+      buttonGradient: LinearGradient(
+        colors: [Color(0xFFE34FEA), Color(0xFF773DE8)],
+      ),
+      particleStyle: ThemeParticleStyle.stars,
+    ),
+    AppThemeData(
+      id: 'forest',
+      name: 'Forest',
+      accent: Color(0xFF48B477),
+      secondary: Color(0xFFB7E889),
+      background: Color(0xFF081710),
+      surface: Color(0xFF142A1D),
+      particleColors: [Color(0xFFB7E889), Color(0xFF48B477), Color(0xFF3D8D67)],
+      buttonGradient: LinearGradient(
+        colors: [Color(0xFF64C985), Color(0xFF26714D)],
+      ),
+      particleStyle: ThemeParticleStyle.fireflies,
+    ),
+    AppThemeData(
+      id: 'plasma',
+      name: 'Plasma',
+      accent: Color(0xFFFF704E),
+      secondary: Color(0xFFFFC45B),
+      background: Color(0xFF1B0D12),
+      surface: Color(0xFF321923),
+      particleColors: [Color(0xFFFFC45B), Color(0xFFFF704E), Color(0xFFBE56B8)],
+      buttonGradient: LinearGradient(
+        colors: [Color(0xFFFF9C57), Color(0xFFE44F65)],
+      ),
+      particleStyle: ThemeParticleStyle.embers,
+    ),
   ];
 
   static AppThemeData fromId(String id) =>
@@ -342,16 +394,20 @@ class ThemePreviewCard extends StatelessWidget {
     required this.themeData,
     required this.selected,
     required this.onTap,
+    this.width,
   });
 
   final AppThemeData themeData;
   final bool selected;
   final VoidCallback onTap;
+  final double? width;
 
   @override
   Widget build(BuildContext context) {
     final reduceAnimations = MediaQuery.of(context).disableAnimations;
     final previewScale = MediaQuery.textScalerOf(context).scale(1);
+    final cardWidth = width ?? 164 * previewScale;
+    final cardHeight = 176 * previewScale;
     return Semantics(
       button: true,
       selected: selected,
@@ -365,8 +421,8 @@ class ThemePreviewCard extends StatelessWidget {
           duration: reduceAnimations
               ? Duration.zero
               : const Duration(milliseconds: 180),
-          width: 164 * previewScale,
-          height: 176 * previewScale,
+          width: cardWidth,
+          height: cardHeight,
           decoration: BoxDecoration(
             color: themeData.background,
             borderRadius: BorderRadius.circular(22),
@@ -399,7 +455,7 @@ class ThemePreviewCard extends StatelessWidget {
               onTap: onTap,
               borderRadius: BorderRadius.circular(22),
               child: SizedBox(
-                height: 176 * previewScale,
+                height: cardHeight,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [

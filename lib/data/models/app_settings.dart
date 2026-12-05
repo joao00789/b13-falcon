@@ -16,7 +16,7 @@ class AppSettings {
     this.useInternalAudio = false,
     this.microphoneGain = 1,
     this.gameAudioGain = 1,
-    this.microphoneNoiseSuppression = false,
+    this.microphoneNoiseSuppression = true,
     this.themeAccent = 'falcon',
     this.codec = 'h264',
     this.orientation = 'auto',
@@ -53,7 +53,12 @@ class AppSettings {
     'rose',
     'arctic',
     'black',
+    'aurora',
+    'cyber',
+    'forest',
+    'plasma',
   };
+  static const _audioProcessingVersion = 1;
   static int _readInt(Object? value, int fallback) =>
       value is num && value.isFinite ? value.round() : fallback;
 
@@ -135,6 +140,10 @@ class AppSettings {
     'rose' => const Color(0xFFD64078),
     'arctic' => const Color(0xFF4E9CC7),
     'black' => const Color(0xFFC9A85A),
+    'aurora' => const Color(0xFF6677F5),
+    'cyber' => const Color(0xFFE34FEA),
+    'forest' => const Color(0xFF48B477),
+    'plasma' => const Color(0xFFFF704E),
     _ => const Color(0xFFB81C2B),
   };
 
@@ -152,6 +161,7 @@ class AppSettings {
     'microphoneGain': microphoneGain,
     'gameAudioGain': gameAudioGain,
     'microphoneNoiseSuppression': microphoneNoiseSuppression,
+    'audioProcessingVersion': _audioProcessingVersion,
     'themeAccent': themeAccent,
     'codec': codec,
     'orientation': orientation,
@@ -171,6 +181,10 @@ class AppSettings {
     final bitrate = _readInt(json['bitrateKbps'], 16000);
     final microphoneGain = json['microphoneGain'];
     final gameAudioGain = json['gameAudioGain'];
+    final microphoneNoiseSuppression =
+        _readInt(json['audioProcessingVersion'], 0) <
+            _audioProcessingVersion ||
+        _readBool(json['microphoneNoiseSuppression'], true);
     final cameraConfig = json['cameraConfigJson'] == null
         ? CameraOverlaySettings.fromLegacy(json)
         : CameraOverlaySettings.fromJson(json['cameraConfigJson']);
@@ -200,10 +214,7 @@ class AppSettings {
                   : 1)
               .clamp(0, 2)
               .toDouble(),
-      microphoneNoiseSuppression: _readBool(
-        json['microphoneNoiseSuppression'],
-        false,
-      ),
+      microphoneNoiseSuppression: microphoneNoiseSuppression,
       themeAccent: _validThemes.contains(theme) ? theme : 'falcon',
       codec: json['codec'] == 'hevc' ? 'hevc' : 'h264',
       orientation: switch (json['orientation']) {

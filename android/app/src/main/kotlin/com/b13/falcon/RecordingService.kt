@@ -18,6 +18,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.audiofx.NoiseSuppressor
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -71,6 +72,8 @@ class RecordingService : Service() {
         private const val AUDIO_MIME = "audio/mp4a-latm"
         private const val AUDIO_SAMPLE_RATE = 48_000
         private const val AUDIO_FRAME_SAMPLES = 960
+        private const val AUDIO_FRAME_DURATION_US =
+            AUDIO_FRAME_SAMPLES * 1_000_000L / AUDIO_SAMPLE_RATE
         private const val PLAYBACK_CHANNELS = 2
         private const val MAX_PENDING_SAMPLE_COUNT = 600
         private const val MAX_PENDING_SAMPLE_BYTES = 20L * 1024 * 1024
@@ -113,6 +116,53 @@ class RecordingService : Service() {
         val startRealtimeUs: Long,
         var endRealtimeUs: Long? = null,
     )
+
+    private data class AudioPcmFrame(
+        val samples: ShortArray,
+        val captureTimeUs: Long,
+    )
+
+    private class AudioReaderClock {
+        private var startFramePosition = 0L
+        private var framesRead = 0L
+
+        fun reset(recorder: AudioRecord) {
+            framesRead = 0L
+            val timestamp = AudioTimestamp()
+            startFramePosition =
+                if (recorder.getTimestamp(
+                        timestamp,
+                        AudioTimestamp.TIMEBASE_MONOTONIC,
+                    ) == AudioRecord.SUCCESS
+                ) {
+                    timestamp.framePosition
+                } else {
+                    0L
+                }
+        }
+
+        fun addFrames(frameCount: Int) {
+            framesRead += frameCount
+        }
+
+        fun frameStartTimeUs(recorder: AudioRecord): Long {
+            val timestamp = AudioTimestamp()
+            if (recorder.getTimestamp(
+                    timestamp,
+                    AudioTimestamp.TIMEBASE_MONOTONIC,
+                ) == AudioRecord.SUCCESS
+            ) {
+                val readPosition = startFramePosition + framesRead
+                val unreadFrames = timestamp.framePosition - readPosition
+                if (unreadFrames >= 0L) {
+                    val endTimeUs = timestamp.nanoTime / 1000L -
+                        unreadFrames * 1_000_000L / AUDIO_SAMPLE_RATE
+                    return endTimeUs - AUDIO_FRAME_DURATION_US
+                }
+            }
+            return System.nanoTime() / 1000L - AUDIO_FRAME_DURATION_US
+        }
+    }
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -165,8 +215,8 @@ class RecordingService : Service() {
     private val pauseIntervals = mutableListOf<PauseInterval>()
     private var videoClockOffsetUs: Long? = null
     private var videoStartPresentationTimeUs: Long? = null
-    private val microphoneFrames = ArrayBlockingQueue<ShortArray>(16)
-    private val playbackFrames = ArrayBlockingQueue<ShortArray>(4)
+    private val microphoneFrames = ArrayBlockingQueue<AudioPcmFrame>(4)
+    private val playbackFrames = ArrayBlockingQueue<AudioPcmFrame>(4)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -844,7 +894,6 @@ class RecordingService : Service() {
                     if (it.state != AudioRecord.STATE_INITIALIZED) {
                         throw IOException("O áudio interno não pôde ser inicializado.")
                     }
-                    it.startRecording()
                 }
         }
     }
@@ -853,6 +902,7 @@ class RecordingService : Service() {
         microphoneRecorder?.let { recorder ->
             microphoneReaderThread = Thread({
                 try {
+                    val clock = AudioReaderClock()
                     while (recording) {
                         if (paused) {
                             microphoneFrames.clear()
@@ -864,14 +914,11 @@ class RecordingService : Service() {
                         }
                         if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                             recorder.startRecording()
+                            clock.reset(recorder)
                         }
-                        val frame = readMicrophoneFrame(recorder) ?: continue
+                        val frame = readMicrophoneFrame(recorder, clock) ?: continue
                         if (!recording || paused) continue
-                        while (recording && !paused &&
-                            !microphoneFrames.offer(frame, 100, TimeUnit.MILLISECONDS)
-                        ) {
-                            // Apply backpressure rather than discarding captured microphone audio.
-                        }
+                        offerLatestAudioFrame(microphoneFrames, frame)
                     }
                 } catch (error: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -888,25 +935,28 @@ class RecordingService : Service() {
         playbackRecorder?.let { recorder ->
             playbackReaderThread = Thread({
                 try {
+                    recorder.startRecording()
+                    val clock = AudioReaderClock().apply { reset(recorder) }
                     while (recording) {
-                        val stereo = readPlaybackFrame(recorder) ?: continue
+                        val stereo = readPlaybackFrame(recorder, clock) ?: continue
                         if (!recording || paused) continue
 
                         val frame = if (microphoneRequired) {
-                            ShortArray(AUDIO_FRAME_SAMPLES) { index ->
-                                (
-                                    (stereo[index * PLAYBACK_CHANNELS].toInt() +
-                                        stereo[index * PLAYBACK_CHANNELS + 1].toInt()) / 2
-                                    ).toShort()
-                            }
+                            AudioPcmFrame(
+                                ShortArray(AUDIO_FRAME_SAMPLES) { index ->
+                                    (
+                                        (
+                                            stereo[index * PLAYBACK_CHANNELS].toInt() +
+                                                stereo[index * PLAYBACK_CHANNELS + 1].toInt()
+                                            ) / 2
+                                        ).toShort()
+                                },
+                                stereo.captureTimeUs,
+                            )
                         } else {
                             stereo
                         }
-                        while (recording && !paused &&
-                            !playbackFrames.offer(frame, 100, TimeUnit.MILLISECONDS)
-                        ) {
-                            // Keep audio in order instead of dropping old samples.
-                        }
+                        offerLatestAudioFrame(playbackFrames, frame)
                     }
                 } catch (error: Exception) {
                     if (recording) {
@@ -924,7 +974,20 @@ class RecordingService : Service() {
         audioMixerThread = Thread(::mixAudioFrames, "B13FalconAudioMixer").also { it.start() }
     }
 
-    private fun readMicrophoneFrame(recorder: AudioRecord): ShortArray? {
+    private fun offerLatestAudioFrame(
+        queue: ArrayBlockingQueue<AudioPcmFrame>,
+        frame: AudioPcmFrame,
+    ) {
+        if (!queue.offer(frame)) {
+            queue.poll()
+            queue.offer(frame)
+        }
+    }
+
+    private fun readMicrophoneFrame(
+        recorder: AudioRecord,
+        clock: AudioReaderClock,
+    ): AudioPcmFrame? {
         val frame = ShortArray(AUDIO_FRAME_SAMPLES)
         var samplesRead = 0
         while (samplesRead < frame.size && recording && !paused) {
@@ -939,11 +1002,19 @@ class RecordingService : Service() {
                 throw IOException("Falha ao ler o microfone (AudioRecord: $read).")
             }
             samplesRead += read
+            clock.addFrames(read)
         }
-        return frame.takeIf { samplesRead == frame.size }
+        return if (samplesRead == frame.size) {
+            AudioPcmFrame(frame, clock.frameStartTimeUs(recorder))
+        } else {
+            null
+        }
     }
 
-    private fun readPlaybackFrame(recorder: AudioRecord): ShortArray? {
+    private fun readPlaybackFrame(
+        recorder: AudioRecord,
+        clock: AudioReaderClock,
+    ): AudioPcmFrame? {
         val frame = ShortArray(AUDIO_FRAME_SAMPLES * PLAYBACK_CHANNELS)
         var samplesRead = 0
         while (samplesRead < frame.size && recording) {
@@ -958,8 +1029,13 @@ class RecordingService : Service() {
                 throw IOException("Falha ao ler áudio interno (AudioRecord: $read).")
             }
             samplesRead += read
+            clock.addFrames(read / PLAYBACK_CHANNELS)
         }
-        return frame.takeIf { samplesRead == frame.size }
+        return if (samplesRead == frame.size) {
+            AudioPcmFrame(frame, clock.frameStartTimeUs(recorder))
+        } else {
+            null
+        }
     }
 
     private fun mixAudioFrames() {
@@ -968,24 +1044,55 @@ class RecordingService : Service() {
             mixPlaybackOnly(audioCodec)
             return
         }
-        var presentationTimeUs = 0L
+        var pendingPlaybackFrame: AudioPcmFrame? = null
+        var lastPresentationTimeUs = -1L
         while (recording) {
             if (paused) {
                 microphoneFrames.clear()
                 playbackFrames.clear()
+                pendingPlaybackFrame = null
                 TimeUnit.MILLISECONDS.sleep(10)
                 continue
             }
+            if (!hasVideoTimeBase()) {
+                TimeUnit.MILLISECONDS.sleep(2)
+                continue
+            }
             val microphone = if (microphoneRequired) {
-                microphoneFrames.poll(100, TimeUnit.MILLISECONDS)
+                microphoneFrames.poll(40, TimeUnit.MILLISECONDS)
             } else null
             if (microphoneRequired && microphone == null) {
                 continue
             }
-            val playback = if (playbackRequired && !paused) {
-                playbackFrames.poll(10, TimeUnit.MILLISECONDS)
+            val microphoneFrame = microphone ?: continue
+            val playback = if (playbackRequired && microphone != null) {
+                var candidate = pendingPlaybackFrame
+                    ?: playbackFrames.poll(10, TimeUnit.MILLISECONDS)
+                while (candidate != null &&
+                    candidate.captureTimeUs <
+                    microphone.captureTimeUs - AUDIO_FRAME_DURATION_US / 2
+                ) {
+                    candidate = playbackFrames.poll()
+                }
+                if (candidate != null &&
+                    candidate.captureTimeUs >
+                    microphone.captureTimeUs + AUDIO_FRAME_DURATION_US / 2
+                ) {
+                    pendingPlaybackFrame = candidate
+                    null
+                } else {
+                    pendingPlaybackFrame = null
+                    candidate
+                }
             } else {
                 null
+            }
+            val normalizedTimeUs =
+                normalizeAudioPresentationTimeUs(microphoneFrame.captureTimeUs) ?: continue
+            val presentationTimeUs = if (lastPresentationTimeUs < normalizedTimeUs) {
+                normalizedTimeUs
+            } else {
+                lastPresentationTimeUs + 1
             }
             val inputIndex = audioCodec.dequeueInputBuffer(10_000)
             if (inputIndex < 0) continue
@@ -993,8 +1100,18 @@ class RecordingService : Service() {
                 ?.order(java.nio.ByteOrder.LITTLE_ENDIAN) ?: continue
             inputBuffer.clear()
             for (index in 0 until AUDIO_FRAME_SAMPLES) {
-                val mic = microphone?.getOrNull(index)?.toInt() ?: 0
-                val game = playback?.getOrNull(index)?.toInt() ?: 0
+                val mic = microphoneFrame.samples.getOrNull(index)?.toInt() ?: 0
+                val sampleTimeUs = microphoneFrame.captureTimeUs +
+                    index * 1_000_000L / AUDIO_SAMPLE_RATE
+                val gameIndex = playback?.let {
+                    ((sampleTimeUs - it.captureTimeUs) * AUDIO_SAMPLE_RATE /
+                        1_000_000L).toInt()
+                } ?: -1
+                val game = if (gameIndex in 0 until AUDIO_FRAME_SAMPLES) {
+                    playback?.samples?.get(gameIndex)?.toInt() ?: 0
+                } else {
+                    0
+                }
                 inputBuffer.putShort(limitMixedSample(mic, game))
             }
             audioCodec.queueInputBuffer(
@@ -1004,7 +1121,7 @@ class RecordingService : Service() {
                 presentationTimeUs,
                 0,
             )
-            presentationTimeUs += AUDIO_FRAME_SAMPLES * 1_000_000L / AUDIO_SAMPLE_RATE
+            lastPresentationTimeUs = presentationTimeUs
         }
         val inputIndex = audioCodec.dequeueInputBuffer(10_000)
         if (inputIndex >= 0) {
@@ -1012,15 +1129,15 @@ class RecordingService : Service() {
                 inputIndex,
                 0,
                 0,
-                presentationTimeUs,
+                (lastPresentationTimeUs + 1).coerceAtLeast(0L),
                 MediaCodec.BUFFER_FLAG_END_OF_STREAM,
             )
         }
     }
 
     private fun mixPlaybackOnly(audioCodec: MediaCodec) {
-        var presentationTimeUs = 0L
-        var pendingFrame: ShortArray? = null
+        var lastPresentationTimeUs = -1L
+        var pendingFrame: AudioPcmFrame? = null
         while (recording) {
             if (paused) {
                 playbackFrames.clear()
@@ -1028,29 +1145,43 @@ class RecordingService : Service() {
                 TimeUnit.MILLISECONDS.sleep(10)
                 continue
             }
+            if (!hasVideoTimeBase()) {
+                TimeUnit.MILLISECONDS.sleep(2)
+                continue
+            }
             if (pendingFrame == null) {
                 pendingFrame = playbackFrames.poll(10, TimeUnit.MILLISECONDS)
                 if (pendingFrame == null) continue
             }
+            val frame = pendingFrame ?: continue
+            val normalizedTimeUs = normalizeAudioPresentationTimeUs(frame.captureTimeUs)
+            if (normalizedTimeUs == null) {
+                pendingFrame = null
+                continue
+            }
+            val presentationTimeUs = if (lastPresentationTimeUs < normalizedTimeUs) {
+                normalizedTimeUs
+            } else {
+                lastPresentationTimeUs + 1
+            }
 
             val inputIndex = audioCodec.dequeueInputBuffer(10_000)
             if (inputIndex < 0) continue
-            val frame = pendingFrame ?: continue
             val inputBuffer = audioCodec.getInputBuffer(inputIndex)
                 ?.order(java.nio.ByteOrder.LITTLE_ENDIAN) ?: continue
             inputBuffer.clear()
-            for (sample in frame) {
+            for (sample in frame.samples) {
                 inputBuffer.putShort(limitSample(sample / 32768f * gameAudioGain))
             }
 
             audioCodec.queueInputBuffer(
                 inputIndex,
                 0,
-                frame.size * Short.SIZE_BYTES,
+                frame.samples.size * Short.SIZE_BYTES,
                 presentationTimeUs,
                 0,
             )
-            presentationTimeUs += AUDIO_FRAME_SAMPLES * 1_000_000L / AUDIO_SAMPLE_RATE
+            lastPresentationTimeUs = presentationTimeUs
             pendingFrame = null
         }
         val inputIndex = audioCodec.dequeueInputBuffer(10_000)
@@ -1059,9 +1190,36 @@ class RecordingService : Service() {
                 inputIndex,
                 0,
                 0,
-                presentationTimeUs,
+                (lastPresentationTimeUs + 1).coerceAtLeast(0L),
                 MediaCodec.BUFFER_FLAG_END_OF_STREAM,
             )
+        }
+    }
+
+    private fun hasVideoTimeBase(): Boolean = synchronized(pauseIntervals) {
+        videoClockOffsetUs != null && videoStartPresentationTimeUs != null
+    }
+
+    private fun normalizeAudioPresentationTimeUs(captureTimeUs: Long): Long? {
+        synchronized(pauseIntervals) {
+            val clockOffset = videoClockOffsetUs ?: return null
+            val recordingStart = videoStartPresentationTimeUs ?: return null
+            val presentationTimeUs = captureTimeUs - clockOffset
+            var removedPauseDurationUs = 0L
+            for (interval in pauseIntervals) {
+                val startUs = interval.startRealtimeUs - clockOffset
+                val endUs = interval.endRealtimeUs?.minus(clockOffset)
+                if (presentationTimeUs >= startUs &&
+                    (endUs == null || presentationTimeUs < endUs)
+                ) {
+                    return null
+                }
+                if (endUs != null && presentationTimeUs >= endUs) {
+                    removedPauseDurationUs += endUs - startUs
+                }
+            }
+            return (presentationTimeUs - recordingStart - removedPauseDurationUs)
+                .coerceAtLeast(0L)
         }
     }
 
@@ -1255,7 +1413,8 @@ class RecordingService : Service() {
     private fun normalizeVideoPresentationTimeUs(presentationTimeUs: Long): Long? {
         synchronized(pauseIntervals) {
             if (videoClockOffsetUs == null) {
-                videoClockOffsetUs = System.nanoTime() / 1000L - presentationTimeUs
+                // Surface and AudioRecord share a clock; drain time adds encoder latency.
+                videoClockOffsetUs = 0L
                 videoStartPresentationTimeUs = presentationTimeUs
             }
             val clockOffset = videoClockOffsetUs ?: return presentationTimeUs

@@ -164,6 +164,16 @@ void main() {
     expect(settings.gameAudioGain, 0.7);
     expect(settings.microphoneNoiseSuppression, isTrue);
 
+    final noiseSuppressionDisabled = AppSettings.fromJson(
+      const AppSettings(microphoneNoiseSuppression: false).toJson(),
+    );
+    expect(noiseSuppressionDisabled.microphoneNoiseSuppression, isFalse);
+
+    final migrated = AppSettings.fromJson({
+      'microphoneNoiseSuppression': false,
+    });
+    expect(migrated.microphoneNoiseSuppression, isTrue);
+
     final recovered = AppSettings.fromJson({
       'microphoneGain': 3,
       'gameAudioGain': -1,
@@ -197,6 +207,28 @@ void main() {
 
     await tester.tap(find.text('Ocean'));
     expect(selected, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('theme selector displays the new responsive grid', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          settings: const AppSettings(),
+          onChanged: (_) {},
+          onPickCameraImage: () async => null,
+          onReset: () {},
+          onBack: () {},
+          supportedResolutions: const ['1080p'],
+          supportedFps: const [30],
+          hevcSupported: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Plasma'));
+
+    expect(find.text('Plasma'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -273,23 +273,47 @@ class SettingsPage extends StatelessWidget {
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
-                  SizedBox(
-                    height: 198 * themePreviewScale,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: AppThemeData.themes.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, index) {
-                        final themeData = AppThemeData.themes[index];
-                        return ThemePreviewCard(
-                          themeData: themeData,
-                          selected: settings.themeAccent == themeData.id,
-                          onTap: () => onChanged(
-                            settings.copyWith(themeAccent: themeData.id),
-                          ),
-                        );
-                      },
-                    ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const spacing = 12.0;
+                      final minimumCardWidth = 164 * themePreviewScale;
+                      final columns = ((constraints.maxWidth + spacing) /
+                              (minimumCardWidth + spacing))
+                          .floor()
+                          .clamp(1, 3)
+                          .toInt();
+                      final cardWidth =
+                          (constraints.maxWidth - spacing * (columns - 1)) /
+                          columns;
+                      final cardHeight = 176 * themePreviewScale;
+                      final rows =
+                          (AppThemeData.themes.length + columns - 1) ~/ columns;
+                      return SizedBox(
+                        height: rows * cardHeight + (rows - 1) * spacing,
+                        child: GridView.builder(
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: AppThemeData.themes.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                crossAxisSpacing: spacing,
+                                mainAxisSpacing: spacing,
+                                mainAxisExtent: cardHeight,
+                              ),
+                          itemBuilder: (context, index) {
+                            final themeData = AppThemeData.themes[index];
+                            return ThemePreviewCard(
+                              themeData: themeData,
+                              selected: settings.themeAccent == themeData.id,
+                              width: cardWidth,
+                              onTap: () => onChanged(
+                                settings.copyWith(themeAccent: themeData.id),
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
