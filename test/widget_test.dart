@@ -178,6 +178,28 @@ void main() {
     expect(find.text('B13 FALCON'), findsWidgets);
   });
 
+  testWidgets('theme preview cards are selectable', (tester) async {
+    var selected = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: ThemePreviewCard(
+              themeData: AppThemeData.fromId('ocean'),
+              selected: false,
+              onTap: () => selected = true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Ocean'));
+    expect(selected, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'audio capture mode can be normalized and persisted from legacy labels',
     () {

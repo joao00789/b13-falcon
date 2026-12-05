@@ -351,37 +351,37 @@ class ThemePreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reduceAnimations = MediaQuery.of(context).disableAnimations;
+    final previewScale = MediaQuery.textScalerOf(context).scale(1);
     return Semantics(
       button: true,
       selected: selected,
       label: 'Tema ${themeData.name}${selected ? ", selecionado" : ""}',
       child: AnimatedScale(
-        scale: selected ? 1 : 0.97,
+        scale: selected ? 1 : 0.98,
         duration: reduceAnimations
             ? Duration.zero
-            : const Duration(milliseconds: 220),
+            : const Duration(milliseconds: 180),
         child: AnimatedContainer(
           duration: reduceAnimations
               ? Duration.zero
-              : const Duration(milliseconds: 220),
-          width: 184,
+              : const Duration(milliseconds: 180),
+          width: 164,
+          height: 176 * previewScale,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
+            color: themeData.background,
+            borderRadius: BorderRadius.circular(22),
             border: Border.all(
-              color: selected ? themeData.secondary : Colors.white24,
-              width: selected ? 2.2 : 1,
+              color: selected
+                  ? themeData.secondary
+                  : Colors.white.withValues(alpha: 0.14),
+              width: selected ? 2 : 1,
             ),
             boxShadow: selected
                 ? [
                     BoxShadow(
-                      color: themeData.accent.withValues(alpha: 0.42),
-                      blurRadius: 18,
-                      spreadRadius: 0.6,
-                    ),
-                    BoxShadow(
-                      color: themeData.background.withValues(alpha: 0.55),
-                      blurRadius: 18,
-                      spreadRadius: -2,
+                      color: themeData.accent.withValues(alpha: 0.26),
+                      blurRadius: 16,
+                      offset: const Offset(0, 5),
                     ),
                   ]
                 : [
@@ -397,16 +397,24 @@ class ThemePreviewCard extends StatelessWidget {
             color: themeData.background,
             child: InkWell(
               onTap: onTap,
+              borderRadius: BorderRadius.circular(22),
               child: SizedBox(
-                height: 176,
+                height: 176 * previewScale,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    AnimatedThemeBackground(
-                      themeData: themeData,
-                      enabled: !reduceAnimations,
-                      isDark: true,
-                      child: const SizedBox.expand(),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            themeData.surface,
+                            themeData.background,
+                            themeData.background,
+                          ],
+                        ),
+                      ),
                     ),
                     DecoratedBox(
                       decoration: BoxDecoration(
@@ -446,12 +454,12 @@ class ThemePreviewCard extends StatelessWidget {
                               const SizedBox(width: 7),
                               const Expanded(
                                 child: Text(
-                                  'IDENTIDADE VISUAL',
+                                  'TEMA',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color: Colors.white70,
-                                    fontSize: 8,
+                                    fontSize: 9,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: 1,
                                   ),
@@ -485,7 +493,7 @@ class ThemePreviewCard extends StatelessWidget {
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w900,
-                              fontSize: 22,
+                              fontSize: 18,
                               height: 1.05,
                             ),
                           ),
@@ -499,11 +507,16 @@ class ThemePreviewCard extends StatelessWidget {
                               ])
                                 Container(
                                   margin: const EdgeInsets.only(right: 6),
-                                  width: 23,
-                                  height: 7,
+                                  width: 14,
+                                  height: 14,
                                   decoration: BoxDecoration(
                                     color: color,
-                                    borderRadius: BorderRadius.circular(8),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.28,
+                                      ),
+                                    ),
                                     boxShadow: [
                                       BoxShadow(
                                         color: color.withValues(alpha: 0.32),
@@ -612,12 +625,12 @@ class ThemePreviewCard extends StatelessWidget {
                               ),
                               const Spacer(),
                               Text(
-                                selected ? 'ATIVO' : 'TOQUE PARA USAR',
+                                selected ? 'EM USO' : 'ESCOLHER',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.76),
-                                  fontSize: 8,
+                                  fontSize: 9,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 0.5,
                                 ),

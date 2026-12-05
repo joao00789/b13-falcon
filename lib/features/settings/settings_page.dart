@@ -209,6 +209,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final themePreviewScale = MediaQuery.textScalerOf(context).scale(1);
     final availableFps = {...supportedFps, settings.preferredFps}.toList()
       ..sort();
     return Scaffold(
@@ -273,7 +274,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   SizedBox(
-                    height: 198,
+                    height: 198 * themePreviewScale,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: AppThemeData.themes.length,
@@ -312,7 +313,8 @@ class SettingsPage extends StatelessWidget {
               title: 'Menu flutuante de gravação',
               subtitle:
                   'Uma bolha pequena com a logo do app. Toque para abrir os '
-                  'controles e arraste para mudar de lugar.',
+                  'controles, arraste para mover e solte no X inferior para '
+                  'fechar.',
               value: settings.showFloatingControls,
               onChanged: (value) =>
                   onChanged(settings.copyWith(showFloatingControls: value)),

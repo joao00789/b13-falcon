@@ -15,6 +15,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -51,6 +52,9 @@ class FloatingControlsService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var controlsView: View? = null
+    private var dismissTargetView: LinearLayout? = null
+    private var dismissTargetIcon: ImageView? = null
+    private var dismissTargetLabel: TextView? = null
     private var settingsView: View? = null
     private var drawingView: DrawingOverlayView? = null
     private var actionButtons: LinearLayout? = null
@@ -62,6 +66,7 @@ class FloatingControlsService : Service() {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var expanded = false
     private var bubbleDragged = false
+    private var dismissTargetActive = false
     private var paused = false
     private var recording = false
     private var logoOpacity = 0.85f
@@ -142,8 +147,7 @@ class FloatingControlsService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISMISS) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            dismissFloatingControls()
         } else if (intent?.action == ACTION_NOTIFICATION_START) {
             startCaptureFromFloating()
         } else if (intent?.action == ACTION_NOTIFICATION_BRUSH) {
@@ -344,13 +348,37 @@ class FloatingControlsService : Service() {
                 val deltaY = event.rawY - start[1]
                 if (kotlin.math.abs(deltaX) > dp(4) || kotlin.math.abs(deltaY) > dp(4)) {
                     bubbleDragged = true
-                    params.x = (start[2] - deltaX).toInt().coerceAtLeast(0)
-                    params.y = (start[3] + deltaY).toInt()
+                    showDismissTarget()
+                    val displayMetrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealMetrics(displayMetrics)
+                    val panel = controlsView ?: view
+                    params.x = (start[2] - deltaX).toInt().coerceIn(
+                        0,
+                        (displayMetrics.widthPixels - panel.width).coerceAtLeast(0),
+                    )
+                    val maxVerticalOffset =
+                        ((displayMetrics.heightPixels - panel.height) / 2).coerceAtLeast(0)
+                    params.y = (start[3] + deltaY).toInt().coerceIn(
+                        -maxVerticalOffset,
+                        maxVerticalOffset,
+                    )
                     controlsView?.let { windowManager.updateViewLayout(it, params) }
+                    updateDismissTargetHighlight(
+                        isPointInsideDismissTarget(event.rawX, event.rawY),
+                    )
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (event.actionMasked == MotionEvent.ACTION_UP &&
+                    bubbleDragged &&
+                    isPointInsideDismissTarget(event.rawX, event.rawY)
+                ) {
+                    dismissFloatingControls()
+                    return true
+                }
+                hideDismissTarget()
                 if (!bubbleDragged && event.action == MotionEvent.ACTION_UP) {
                     expanded = !expanded
                     actionButtons?.visibility = if (expanded) View.VISIBLE else View.GONE
@@ -364,6 +392,95 @@ class FloatingControlsService : Service() {
             }
         }
         return false
+    }
+
+    private fun showDismissTarget() {
+        if (dismissTargetView != null) return
+
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_lucide_close)
+            setColorFilter(Color.WHITE)
+            background = roundedBackground(0xFFE53935.toInt(), dp(30).toFloat())
+            contentDescription = "Fechar controles flutuantes"
+            elevation = dp(8).toFloat()
+        }
+        val label = TextView(this).apply {
+            text = "Arraste aqui para fechar"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), 0)
+        }
+        val target = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = roundedBackground(0xE620252D.toInt(), dp(22).toFloat())
+            addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
+            addView(
+                label,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        dismissTargetView = target
+        dismissTargetIcon = icon
+        dismissTargetLabel = label
+        windowManager.addView(target, dismissTargetLayoutParams())
+    }
+
+    private fun updateDismissTargetHighlight(active: Boolean) {
+        if (dismissTargetActive == active) return
+        dismissTargetActive = active
+        dismissTargetIcon?.background = roundedBackground(
+            if (active) 0xFFFF1744.toInt() else 0xFFE53935.toInt(),
+            dp(30).toFloat(),
+        )
+        dismissTargetView?.animate()
+            ?.scaleX(if (active) 1.12f else 1f)
+            ?.scaleY(if (active) 1.12f else 1f)
+            ?.setDuration(120)
+            ?.start()
+        dismissTargetLabel?.text =
+            if (active) "Solte para fechar" else "Arraste aqui para fechar"
+    }
+
+    private fun isPointInsideDismissTarget(rawX: Float, rawY: Float): Boolean {
+        val target = dismissTargetView ?: return false
+        if (target.width == 0 || target.height == 0) {
+            val displayMetrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(displayMetrics)
+            return kotlin.math.abs(rawX - displayMetrics.widthPixels / 2f) <= dp(100) &&
+                rawY >= displayMetrics.heightPixels - dp(160)
+        }
+        val location = IntArray(2)
+        target.getLocationOnScreen(location)
+        val bounds = Rect(
+            location[0],
+            location[1],
+            location[0] + target.width,
+            location[1] + target.height,
+        )
+        bounds.inset(-dp(12), -dp(12))
+        return bounds.contains(rawX.toInt(), rawY.toInt())
+    }
+
+    private fun hideDismissTarget() {
+        dismissTargetView?.let(windowManager::removeView)
+        dismissTargetView = null
+        dismissTargetIcon = null
+        dismissTargetLabel = null
+        dismissTargetActive = false
+    }
+
+    private fun dismissFloatingControls() {
+        hideDismissTarget()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun showDrawingLayer() {
@@ -719,6 +836,19 @@ class FloatingControlsService : Service() {
         x = dp(4)
     }
 
+    private fun dismissTargetLayoutParams() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        overlayWindowType(),
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        y = dp(36)
+    }
+
     private fun drawingLayoutParams() = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
@@ -861,9 +991,13 @@ class FloatingControlsService : Service() {
 
     override fun onDestroy() {
         controlsView?.let(windowManager::removeView)
+        dismissTargetView?.let(windowManager::removeView)
         settingsView?.let(windowManager::removeView)
         drawingView?.let(windowManager::removeView)
         controlsView = null
+        dismissTargetView = null
+        dismissTargetIcon = null
+        dismissTargetLabel = null
         settingsView = null
         actionButtons = null
         startButton = null
