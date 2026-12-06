@@ -123,22 +123,21 @@ class RecordingService : Service() {
     )
 
     private class AudioReaderClock {
-        private var startFramePosition = 0L
+        private var startFramePosition: Long? = null
         private var framesRead = 0L
 
         fun reset(recorder: AudioRecord) {
             framesRead = 0L
             val timestamp = AudioTimestamp()
-            startFramePosition =
-                if (recorder.getTimestamp(
-                        timestamp,
-                        AudioTimestamp.TIMEBASE_MONOTONIC,
-                    ) == AudioRecord.SUCCESS
-                ) {
-                    timestamp.framePosition
-                } else {
-                    0L
-                }
+            startFramePosition = if (recorder.getTimestamp(
+                    timestamp,
+                    AudioTimestamp.TIMEBASE_MONOTONIC,
+                ) == AudioRecord.SUCCESS
+            ) {
+                timestamp.framePosition
+            } else {
+                null
+            }
         }
 
         fun addFrames(frameCount: Int) {
@@ -152,7 +151,12 @@ class RecordingService : Service() {
                     AudioTimestamp.TIMEBASE_MONOTONIC,
                 ) == AudioRecord.SUCCESS
             ) {
-                val readPosition = startFramePosition + framesRead
+                val framePositionOffset = startFramePosition ?: run {
+                    (timestamp.framePosition - framesRead).also {
+                        startFramePosition = it
+                    }
+                }
+                val readPosition = framePositionOffset + framesRead
                 val unreadFrames = timestamp.framePosition - readPosition
                 if (unreadFrames >= 0L) {
                     val endTimeUs = timestamp.nanoTime / 1000L -

@@ -210,7 +210,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('theme selector displays the new responsive grid', (tester) async {
+  testWidgets('theme selector displays the new responsive grid', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsPage(

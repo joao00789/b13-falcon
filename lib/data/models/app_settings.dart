@@ -182,8 +182,7 @@ class AppSettings {
     final microphoneGain = json['microphoneGain'];
     final gameAudioGain = json['gameAudioGain'];
     final microphoneNoiseSuppression =
-        _readInt(json['audioProcessingVersion'], 0) <
-            _audioProcessingVersion ||
+        _readInt(json['audioProcessingVersion'], 0) < _audioProcessingVersion ||
         _readBool(json['microphoneNoiseSuppression'], true);
     final cameraConfig = json['cameraConfigJson'] == null
         ? CameraOverlaySettings.fromLegacy(json)

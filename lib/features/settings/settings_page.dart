@@ -277,11 +277,12 @@ class SettingsPage extends StatelessWidget {
                     builder: (context, constraints) {
                       const spacing = 12.0;
                       final minimumCardWidth = 164 * themePreviewScale;
-                      final columns = ((constraints.maxWidth + spacing) /
-                              (minimumCardWidth + spacing))
-                          .floor()
-                          .clamp(1, 3)
-                          .toInt();
+                      final columns =
+                          ((constraints.maxWidth + spacing) /
+                                  (minimumCardWidth + spacing))
+                              .floor()
+                              .clamp(1, 3)
+                              .toInt();
                       final cardWidth =
                           (constraints.maxWidth - spacing * (columns - 1)) /
                           columns;
